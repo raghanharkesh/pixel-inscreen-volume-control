@@ -2,38 +2,36 @@ package com.example.volumepoc
 
 import android.app.Activity
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 
-/**
- * Android 17 (Beta) introduced "Background audio hardening": volume-changing
- * AudioManager calls are now silently ignored unless the app has a visible
- * Activity or a proper foreground service at the moment of the call. A
- * TileService alone does NOT count as visible, so calling AudioManager
- * directly from VolumeTileService gets silently dropped on Android 17+
- * (confirmed via `adb dumpsys audio` showing "AudioHardening ... ignored").
- *
- * Fix: launch this practically-invisible Activity from the tile. The instant
- * it's created it counts as "visible", so the AudioManager call goes through,
- * then it immediately finishes itself — the user never sees more than a
- * flicker, if that.
- *
- * Reference: https://developer.android.com/about/versions/17/changes/bg-audio
- */
+/** Requests the system volume popup once this window is visible and focused. */
 class TransparentVolumeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        }
+    }
 
-        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        Log.d("VolumeTile", "TransparentVolumeActivity visible - calling adjustStreamVolume")
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Focus arrives after the window becomes visible, so no extra frame is needed.
+        if (hasFocus && !isFinishing && !isDestroyed) {
+            showVolumePopup()
+        }
+    }
 
-        audioManager.adjustStreamVolume(
-            AudioManager.STREAM_MUSIC,
-            AudioManager.ADJUST_SAME, // opens the panel without changing the level
-            AudioManager.FLAG_SHOW_UI
-        )
-
+    @Suppress("DEPRECATION")
+    private fun showVolumePopup() {
+        val audioManager = getSystemService(AudioManager::class.java)
+        Log.d("VolumeTile", "Requesting the system volume popup from the focused window")
+        audioManager.adjustVolume(AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
         finish()
-        overridePendingTransition(0, 0) // no fade/slide animation
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overridePendingTransition(0, 0)
+        }
     }
 }

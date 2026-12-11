@@ -1,24 +1,15 @@
 package com.example.volumepoc
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.media.AudioManager
+import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
 
-/**
- * Quick Settings Tile that opens the native system volume panel without
- * changing the level. The actual AudioManager call happens inside
- * TransparentVolumeActivity, launched via startActivityAndCollapse(PendingIntent) —
- * NOT plain startActivity(). A plain startActivity() call from a TileService
- * gets blocked by Android's Background Activity Launch (BAL) restrictions
- * (confirmed via "Background activity launch blocked!" in logcat).
- * startActivityAndCollapse(PendingIntent) is the officially sanctioned way
- * for a tile to launch an activity in response to a tap, and is exempted
- * from that block.
- */
 class VolumeTileService : TileService() {
 
     private val audioManager: AudioManager by lazy {
@@ -33,21 +24,30 @@ class VolumeTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        Log.d("VolumeTile", "onClick fired - launching TransparentVolumeActivity via PendingIntent")
-
-        val intent = Intent(this, TransparentVolumeActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // A click can still reach the service before SystemUI receives the updated tile.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startActivityAndCollapse(volumePanelPendingIntent())
+        } else {
+            openLegacyVolumePopup()
         }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        startActivityAndCollapse(pendingIntent)
-
-        refreshTile()
     }
+
+    // The PendingIntent overload is unavailable on API 24–33.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun openLegacyVolumePopup() {
+        startActivityAndCollapse(volumePopupIntent())
+    }
+
+    private fun volumePopupIntent() = Intent(this, TransparentVolumeActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+
+    private fun volumePanelPendingIntent(): PendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        volumePopupIntent(),
+        PendingIntent.FLAG_IMMUTABLE
+    )
 
     private fun refreshTile() {
         val tile = qsTile ?: return
@@ -60,6 +60,9 @@ class VolumeTileService : TileService() {
             if (current == 0) android.R.drawable.ic_lock_silent_mode
             else android.R.drawable.ic_lock_silent_mode_off
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            tile.setActivityLaunchForClick(volumePanelPendingIntent())
+        }
         tile.updateTile()
     }
 }
